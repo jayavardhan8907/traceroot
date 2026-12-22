@@ -175,6 +175,36 @@ describe("DockerExecutor sandbox ownership labels", () => {
   });
 });
 
+describe("DockerExecutor resource limits", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  async function runArgs(): Promise<string[]> {
+    await readyExecutor();
+    return execFileMock.mock.calls.find((c) => (c[1] as string[])[0] === "run")![1] as string[];
+  }
+  const flag = (args: string[], name: string) => args[args.indexOf(name) + 1];
+
+  it("bounds memory, swap and processes, before the image name", async () => {
+    vi.stubEnv("SANDBOX_DOCKER_MEMORY", "");
+    const args = await runArgs();
+
+    expect(flag(args, "--memory")).toBe("4g");
+    expect(flag(args, "--memory-swap")).toBe("4g");
+    expect(flag(args, "--pids-limit")).toBe("512");
+    expect(flag(args, "--security-opt")).toBe("no-new-privileges");
+    // Anything after the image is the container's command, not a docker flag.
+    expect(args.indexOf("--security-opt")).toBeLessThan(args.indexOf("ubuntu:24.04"));
+  });
+
+  it("takes the memory limit from SANDBOX_DOCKER_MEMORY", async () => {
+    vi.stubEnv("SANDBOX_DOCKER_MEMORY", " 8g ");
+    const args = await runArgs();
+
+    expect(flag(args, "--memory")).toBe("8g");
+    expect(flag(args, "--memory-swap")).toBe("8g");
+  });
+});
+
 describe("reclaimOrphanedSandboxes", () => {
   /** `docker ps` stdout: one "<id> <names> <owner label>" line per container. */
   function stubPsThenRm(psStdout: string) {

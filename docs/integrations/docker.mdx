@@ -34,6 +34,13 @@ SANDBOX_IDLE_TTL_MINUTES=30
 SANDBOX_RECLAIM_ON_START=true
 ```
 
+One optional setting changes how much memory a sandbox may use:
+
+```bash
+# A `docker run --memory` value. The default is 4g; raise it for large repositories.
+SANDBOX_DOCKER_MEMORY=4g
+```
+
 The agent reads these settings when it starts. Start traceroot, or restart it if it is already running.
 
 ## Verify
@@ -57,6 +64,9 @@ The agent creates the container the first time a session needs its sandbox.
 | Tools installed | Git, jq and curl, on a best-effort basis: a failed install is not reported |
 | Workspace | `/workspace`, with `traces` and `notes` folders |
 | Network | Docker's default network, so the agent can clone your repository |
+| Memory | 4 GiB with no extra swap, unless `SANDBOX_DOCKER_MEMORY` says otherwise |
+| Processes | At most 512 |
+| Privileges | Processes can't gain new privileges |
 | Labels | `traceroot.sandbox`, `traceroot.session` and `traceroot.owner` |
 | Idle removal | After 30 minutes without a request, unless `SANDBOX_IDLE_TTL_MINUTES` says otherwise |
 

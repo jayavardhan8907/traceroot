@@ -8,6 +8,25 @@ const execFileAsync = promisify(execFile);
 const DOCKER_IMAGE = "ubuntu:24.04";
 const WORKSPACE_DIR = "/workspace";
 const CONTAINER_NAME_PREFIX = "traceroot-sandbox-";
+const DEFAULT_MEMORY = "4g";
+/** Processes and threads a sandbox may hold, so a fork bomb stays inside it. */
+const PIDS_LIMIT = 512;
+
+/** `docker run` flags that keep one sandbox from exhausting the host it shares. */
+function limitArgs(env: NodeJS.ProcessEnv = process.env): string[] {
+  const memory = env.SANDBOX_DOCKER_MEMORY?.trim() || DEFAULT_MEMORY;
+  return [
+    // Swap set to the same value: Docker otherwise allows as much again in swap.
+    "--memory",
+    memory,
+    "--memory-swap",
+    memory,
+    "--pids-limit",
+    String(PIDS_LIMIT),
+    "--security-opt",
+    "no-new-privileges",
+  ];
+}
 
 /** Marks a container as an agent sandbox. Set on every container we create. */
 export const SANDBOX_LABEL = "traceroot.sandbox";
@@ -55,6 +74,7 @@ export class DockerExecutor implements Executor {
       `${SESSION_LABEL}=${this.sessionId}`,
       "--label",
       `${OWNER_LABEL}=${this.ownerId}`,
+      ...limitArgs(),
       // Network enabled — required for git clone
       "-w",
       WORKSPACE_DIR,
