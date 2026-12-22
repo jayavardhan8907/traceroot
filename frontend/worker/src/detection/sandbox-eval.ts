@@ -389,11 +389,48 @@ ${fencedTrace.block}`;
       inferenceModel = response.model ?? inferenceModel;
       inferenceProvider = response.provider ?? inferenceProvider;
 
+      // pi-ai swallows API failures into the assistant message with
+      // stopReason="error" + an errorMessage field. Treat that as a hard
+      // failure — retrying won't help, and we want the upstream error
+      // surfaced clearly (e.g. provider rejected toolChoice="required",
+      // 401 from a bad key, etc.). Checked before the tool call: a stream that
+      // broke partway can still carry a submit_result with partial arguments.
+      if (response.stopReason === "error") {
+        lastError = response.errorMessage || `provider error (model=${model.id}, api=${model.api})`;
+        console.warn(
+          `[sandbox-eval] Provider error on attempt ${attempt} (model=${model.id}, api=${model.api}): ${lastError}`,
+        );
+        break;
+      }
+
       const toolCall = response.content.find(
         (c): c is ToolCall => c.type === "toolCall" && c.name === "submit_result",
       );
       if (toolCall) {
         const args = toolCall.arguments as Partial<SubmitResultInput>;
+        // pi-ai does not validate tool arguments: it parses a cut-off arguments
+        // string to {} or to the fields that arrived. No verdict is not "clean".
+        if (args.identified === undefined || args.identified === null) {
+          lastError = "submit_result was called without an identified value";
+          console.warn(
+            `[sandbox-eval] submit_result without a verdict on attempt ${attempt} (model=${model.id}, api=${model.api}, stopReason=${response.stopReason})`,
+          );
+          messages.push(response);
+          messages.push({
+            role: "toolResult",
+            toolCallId: toolCall.id,
+            toolName: toolCall.name,
+            content: [
+              {
+                type: "text",
+                text: "Rejected: identified is missing. Call submit_result again with identified and a one-sentence summary.",
+              },
+            ],
+            isError: true,
+            timestamp: Date.now(),
+          });
+          continue;
+        }
         return {
           identified: Boolean(args.identified),
           summary: typeof args.summary === "string" ? args.summary : "",
@@ -406,19 +443,6 @@ ${fencedTrace.block}`;
           inferenceModel,
           inferenceProvider,
         };
-      }
-
-      // pi-ai swallows API failures into the assistant message with
-      // stopReason="error" + an errorMessage field. Treat that as a hard
-      // failure — retrying won't help, and we want the upstream error
-      // surfaced clearly (e.g. provider rejected toolChoice="required",
-      // 401 from a bad key, etc.).
-      if (response.stopReason === "error") {
-        lastError = response.errorMessage || `provider error (model=${model.id}, api=${model.api})`;
-        console.warn(
-          `[sandbox-eval] Provider error on attempt ${attempt} (model=${model.id}, api=${model.api}): ${lastError}`,
-        );
-        break;
       }
 
       // Plain text — log enough to diagnose provider tool-calling compliance,

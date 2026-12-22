@@ -421,6 +421,63 @@ describe("runDetectionForTrace", () => {
     expect(mockComplete).toHaveBeenCalledTimes(2);
   });
 
+  describe("a submit_result call that carries no verdict", () => {
+    const answer = (args: Record<string, unknown>, stopReason = "toolUse", extra = {}) => ({
+      content: [{ type: "toolCall", id: "tc_1", name: "submit_result", arguments: args }],
+      usage: ZERO_USAGE,
+      stopReason,
+      ...extra,
+    });
+    const run = () =>
+      runDetectionForTrace({
+        traceId: "trace-1",
+        spansJsonl: '{"span_id":"s1"}\n',
+        detector: DETECTOR,
+        workspaceId: "ws-1",
+      });
+
+    // pi-ai parses a cut-off arguments string to {} or to the fields that arrived.
+    it.each([
+      ["empty arguments", {}],
+      ["no identified field", { summary: "The tool call fai" }],
+      ["a null verdict", { identified: null, summary: "?" }],
+    ])("fails the run instead of calling the trace clean: %s", async (_, args) => {
+      mockComplete.mockResolvedValue(answer(args, "length"));
+
+      const result = await run();
+
+      expect(result.error).toMatch(/submit_result.*identified/);
+      expect(mockComplete).toHaveBeenCalledTimes(2);
+    });
+
+    it("asks once more, answering the rejected call, and uses the second verdict", async () => {
+      mockComplete
+        .mockResolvedValueOnce(answer({}, "length"))
+        .mockResolvedValueOnce(answer({ identified: true, summary: "Tool errored" }));
+
+      const result = await run();
+
+      expect(result).toMatchObject({ identified: true, summary: "Tool errored" });
+      expect(result.error).toBeUndefined();
+      const { messages } = mockComplete.mock.calls[1][1];
+      expect(messages.at(-1)).toMatchObject({
+        role: "toolResult",
+        toolCallId: "tc_1",
+        toolName: "submit_result",
+        isError: true,
+      });
+    });
+
+    it("reports a provider error that cut the call off, without retrying", async () => {
+      mockComplete.mockResolvedValue(answer({}, "error", { errorMessage: "terminated" }));
+
+      const result = await run();
+
+      expect(result).toMatchObject({ identified: false, error: "terminated" });
+      expect(mockComplete).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("returns error and does not call complete() when BYOK provider not found", async () => {
     mockFetchProviderConfig.mockResolvedValueOnce(null);
 
