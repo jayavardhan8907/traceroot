@@ -1,4 +1,5 @@
 import { spawn, execFile } from "child_process";
+import { randomUUID } from "crypto";
 import { promisify } from "util";
 import type { Executor, ExecResult, ExecOptions } from "./interface.js";
 import { ASKPASS_PATH, ASKPASS_SCRIPT, buildCloneCommand } from "./git-clone-command.js";
@@ -48,7 +49,8 @@ export class DockerExecutor implements Executor {
       "run",
       "-d",
       "--name",
-      `${CONTAINER_NAME_PREFIX}${Date.now()}`,
+      // The time alone is not unique: two sandboxes can start in the same millisecond.
+      `${CONTAINER_NAME_PREFIX}${Date.now()}-${randomUUID().slice(0, 8)}`,
       "--label",
       `${SANDBOX_LABEL}=1`,
       "--label",

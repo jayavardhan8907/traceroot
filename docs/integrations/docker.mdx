@@ -39,7 +39,7 @@ The agent reads these settings when it starts. Start traceroot, or restart it if
 ## Verify
 
 1. **In the traceroot UI**: open the agent and ask it to run `cat /etc/os-release` in its sandbox. The answer names Ubuntu 24.04.
-2. **On the Docker host**: list the sandbox containers. Each one is named `traceroot-sandbox-` followed by a timestamp.
+2. **On the Docker host**: list the sandbox containers. Each one is named `traceroot-sandbox-` followed by a timestamp and a short random suffix.
 
    ```bash
    docker ps --filter "label=traceroot.sandbox=1"

@@ -155,6 +155,26 @@ describe("DockerExecutor.cloneRepo", () => {
   });
 });
 
+describe("DockerExecutor container names", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("gives sandboxes started in the same millisecond different names", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(1_700_000_000_000);
+    stubSpawn();
+    stubExecFile();
+    await Promise.all([new DockerExecutor().init(), new DockerExecutor().init()]);
+
+    const names = execFileMock.mock.calls
+      .map((c) => c[1] as string[])
+      .filter((args) => args[0] === "run")
+      .map((args) => args[args.indexOf("--name") + 1]);
+    expect(names).toHaveLength(2);
+    expect(new Set(names).size).toBe(2);
+    // The reclaim at startup finds sandboxes by this prefix.
+    for (const name of names) expect(name).toMatch(/^traceroot-sandbox-1700000000000-/);
+  });
+});
+
 describe("DockerExecutor sandbox ownership labels", () => {
   it("labels the container with the sandbox marker, session and owner", async () => {
     stubSpawn();
