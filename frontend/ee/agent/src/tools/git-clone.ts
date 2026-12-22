@@ -91,6 +91,35 @@ export function createGitCloneTool(
         await executor.init();
       }
 
+      const workDir = executor.getWorkspacePath();
+      const repoPath = params.repo.replaceAll("/", "_");
+      const clonePath = `${workDir}/repos/${repoPath}`;
+
+      // The clone is published only to a free path, so an existing checkout would
+      // fail after the whole repository was fetched. Say what is there instead.
+      // It is never replaced here: it can hold edits made in this session.
+      const existing = await executor.exec(
+        `if [ -e "${clonePath}" ] || [ -L "${clonePath}" ]; then echo exists; ` +
+          `git -C "${clonePath}" remote get-url origin 2>/dev/null; ` +
+          `git -C "${clonePath}" log -1 --format="%H %s" 2>/dev/null; fi; true`,
+        { signal },
+      );
+      const [marker, ...found] = existing.stdout.trim().split("\n");
+      if (marker === "exists") {
+        return {
+          content: [
+            {
+              type: "text",
+              text:
+                `Not cloned: ${clonePath} already exists.\n` +
+                (found.length > 0 ? `It holds:\n${found.join("\n")}\n` : "") +
+                `\nUse it as it is, or, for another ref or repository, remove that directory with bash and call git_clone again.`,
+            },
+          ],
+          details: undefined,
+        };
+      }
+
       // 1. Get installation token (pass repo to resolve correct installation for org repos)
       const tokenRes = await fetch(
         `${uiBaseUrl}/api/github/token?repo=${encodeURIComponent(params.repo)}`,
@@ -116,15 +145,10 @@ export function createGitCloneTool(
 
       const { token, github_username } = await tokenRes.json();
 
-      // 2. Prepare clone
-      const workDir = executor.getWorkspacePath();
-      const repoPath = params.repo.replaceAll("/", "_");
-      const clonePath = `${workDir}/repos/${repoPath}`;
-
-      // 3. Ensure repos dir exists
+      // 2. Ensure repos dir exists
       await executor.exec(`mkdir -p ${workDir}/repos`);
 
-      // 4. Authenticate only in a new private worker. The conversation sandbox
+      // 3. Authenticate only in a new private worker. The conversation sandbox
       // receives a validated repository archive, including its Git metadata;
       // no installation token is passed to any session executor operation.
       let cleanupWarning: string | undefined;
@@ -156,10 +180,10 @@ export function createGitCloneTool(
         };
       }
 
-      // 5. Get commit info
+      // 4. Get commit info
       const commitInfo = await executor.exec(`cd "${clonePath}" && git log -1 --format="%h %s"`);
 
-      // 6. Commit identity for any local commits. No credential is stored in
+      // 5. Commit identity for any local commits. No credential is stored in
       // the sandbox: GitHub reads go through the host-side github_* tools.
       const name = github_username || "TraceRoot Agent";
       const email = github_username

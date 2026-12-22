@@ -1,4 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { execFile } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { packTar } from "../clone-tar.js";
 import type { Executor } from "../../executors/interface.js";
@@ -236,6 +241,76 @@ describe("git_clone tool", () => {
     expect(clones).toHaveLength(1);
     expect(clones[0].url).toBe("https://github.com/traceroot-ai/traceroot.git");
     expect(clones[0].ref).toBe("feature/my-branch");
+  });
+
+  describe("when the path already holds a checkout", () => {
+    const dirs: string[] = [];
+    afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
+
+    /** A session whose commands run in a real shell, over a temporary workspace. */
+    async function session() {
+      const root = mkdtempSync(join(tmpdir(), "git-clone-"));
+      dirs.push(root);
+      const { executor, clones } = stubExecutor();
+      executor.getWorkspacePath = () => root;
+      executor.exec = vi.fn(
+        (command: string, options?: { env?: Record<string, string> }) =>
+          new Promise<{ stdout: string; stderr: string; code: number }>((resolve) =>
+            execFile(
+              "sh",
+              ["-c", command],
+              { env: { ...process.env, HOME: root, ...options?.env } },
+              (error, stdout, stderr) => resolve({ stdout, stderr, code: error ? 1 : 0 }),
+            ),
+          ),
+      );
+      executor.writeFile = (path, content) => writeFile(path, content);
+      stubTokenFetch();
+      const tool = createGitCloneTool(
+        "ws_1",
+        "http://ui.test",
+        executor,
+        () => cloneWorkers.get(executor)!,
+      );
+      const clone = async (repo: string, ref?: string) => {
+        const result = await tool.execute({} as never, { label: "x", repo, ref } as never);
+        return result.content.map((c) => ("text" in c ? c.text : "")).join("\n");
+      };
+      return { root, clones, clone, sh: (command: string) => executor.exec(command) };
+    }
+
+    it("names the checkout and how to replace it, without cloning or fetching a token", async () => {
+      const { root, clones, clone, sh } = await session();
+      const setup = await sh(
+        `mkdir -p "${root}/repos" && cd "${root}/repos" && git init -q acme_app && cd acme_app && ` +
+          `git remote add origin https://github.com/acme/app.git && ` +
+          `git -c user.name=t -c user.email=t@t.test commit -q --allow-empty -m "first commit"`,
+      );
+      expect(setup.code).toBe(0);
+
+      const text = await clone("acme/app", "v2");
+
+      expect(text).toContain(`${root}/repos/acme_app already exists`);
+      expect(text).toContain("https://github.com/acme/app.git");
+      expect(text).toContain("first commit");
+      expect(text).toContain("remove that directory");
+      expect(clones).toHaveLength(0);
+      expect(fetch).not.toHaveBeenCalled();
+      expect((await sh(`git -C "${root}/repos/acme_app" log -1 --format=%s`)).stdout.trim()).toBe(
+        "first commit",
+      );
+    });
+
+    it("clones again once the directory is removed", async () => {
+      const { root, clones, clone, sh } = await session();
+      await sh(`mkdir -p "${root}/repos/acme_app"`);
+      expect(await clone("acme/app")).toContain("already exists");
+
+      await sh(`rm -rf "${root}/repos/acme_app"`);
+
+      expect(await clone("acme/app", "v2")).toContain("Cloned acme/app");
+      expect(clones).toMatchObject([{ ref: "v2" }]);
+    });
   });
 
   it("reports a clone failure with the token redacted", async () => {
